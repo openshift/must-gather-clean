@@ -59,6 +59,13 @@ func RunPipe(configPath string, stdin io.Reader, stdout io.Writer) error {
 }
 
 func Run(configPath string, inputPath string, outputPath string, deleteOutputFolder bool, reportingFolder string, workerCount int) error {
+	return RunWithInputFilter(configPath, inputPath, outputPath, deleteOutputFolder, reportingFolder, workerCount, nil)
+}
+
+// RunWithInputFilter applies exclude to input-relative paths during both prescan
+// and cleaning. Excluded files are not opened and excluded directories are
+// pruned. A nil filter processes the entire input tree, as Run does.
+func RunWithInputFilter(configPath string, inputPath string, outputPath string, deleteOutputFolder bool, reportingFolder string, workerCount int, exclude func(string) bool) error {
 	if workerCount < 1 {
 		return fmt.Errorf("invalid number of workers specified %d", workerCount)
 	}
@@ -78,13 +85,14 @@ func Run(configPath string, inputPath string, outputPath string, deleteOutputFol
 		return fmt.Errorf("failed to create obfuscators via config at %s: %w", configPath, err)
 	}
 
-	// this pass allows obfuscators that first need to scan the input to determine what needs to be obfuscated to run before
-	// redactor actually happens. The empty input path signals a dry-run.
-	prescanCleaner := cleaner.NewFileCleaner(inputPath, "", prescanObfuscator, &omitter.NoopOmitter{})
+	// An empty output path selects a dry run for obfuscators that need to inspect
+	// the input first. An empty rule set prevents workers from recording unused
+	// path history in this pass.
+	prescanCleaner := cleaner.NewFileCleaner(inputPath, "", prescanObfuscator, omitter.NewMultiReportingOmitter(nil, nil))
 	prescanWorkerFactory := func(id int) traversal.QueueProcessor {
 		return traversal.NewWorker(id, prescanCleaner)
 	}
-	if err := traversal.NewParallelFileWalker(inputPath, workerCount, prescanWorkerFactory).Traverse(); err != nil {
+	if err := traversal.NewParallelFileWalker(inputPath, workerCount, prescanWorkerFactory).TraverseFiltered(exclude); err != nil {
 		return fmt.Errorf("failed to prescan input: %w", err)
 	}
 
@@ -97,7 +105,7 @@ func Run(configPath string, inputPath string, outputPath string, deleteOutputFol
 	workerFactory := func(id int) traversal.QueueProcessor {
 		return traversal.NewWorker(id, fileCleaner)
 	}
-	if err := traversal.NewParallelFileWalker(inputPath, workerCount, workerFactory).Traverse(); err != nil {
+	if err := traversal.NewParallelFileWalker(inputPath, workerCount, workerFactory).TraverseFiltered(exclude); err != nil {
 		return fmt.Errorf("failed to process input: %w", err)
 	}
 

@@ -35,6 +35,59 @@ func TestFailConfigReading(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestRunWithInputFilterPrunesBothPasses(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := filepath.Join(inputDir, "cleaned")
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte(`
+config:
+  obfuscate:
+    - type: IP
+      replacementType: Consistent
+      target: All
+`), 0o600))
+
+	const archiveName = "previous.tar.gz"
+	const invalidArchive = "not a gzip archive"
+	const retainedDir = "retained"
+	require.NoError(t, os.Mkdir(filepath.Join(inputDir, retainedDir), 0o700))
+	for _, name := range []string{archiveName, filepath.Join(retainedDir, archiveName)} {
+		require.NoError(t, os.WriteFile(filepath.Join(inputDir, name), []byte(invalidArchive), 0o600))
+	}
+
+	const fixtureCount = 32
+	for i := range fixtureCount {
+		name := filepath.Join(inputDir, fmt.Sprintf("gather-%02d.log", i))
+		require.NoError(t, os.WriteFile(name, []byte("test address 192.0.2.1\n"), 0o600))
+	}
+
+	visited := map[string]int{}
+	exclude := func(path string) bool {
+		visited[path]++
+		return path == archiveName || path == retainedDir || path == "cleaned"
+	}
+	require.NoError(t, RunWithInputFilter(config, inputDir, outputDir, false, outputDir, 4, exclude))
+
+	assert.Equal(t, 2, visited[archiveName])
+	assert.Equal(t, 2, visited[retainedDir])
+	assert.Equal(t, 2, visited["cleaned"])
+	assert.NotContains(t, visited, filepath.Join(retainedDir, archiveName))
+	for _, name := range []string{archiveName, retainedDir, "cleaned"} {
+		_, err := os.Stat(filepath.Join(outputDir, name))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	originalArchive, err := os.ReadFile(filepath.Join(inputDir, archiveName))
+	require.NoError(t, err)
+	assert.Equal(t, invalidArchive, string(originalArchive))
+	for i := range fixtureCount {
+		name := fmt.Sprintf("gather-%02d.log", i)
+		assert.Equal(t, 2, visited[name])
+		data, err := os.ReadFile(filepath.Join(outputDir, name))
+		require.NoError(t, err)
+		assert.Equal(t, "test address x-ipv4-0000000001-x\n", string(data))
+	}
+}
+
 func TestCreateObfuscatorFromFullConfig(t *testing.T) {
 	sampleRegex := "^would-match$"
 	config := &schema.SchemaJson{Config: schema.SchemaJsonConfig{
