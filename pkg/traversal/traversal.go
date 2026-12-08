@@ -23,6 +23,12 @@ type FileWalker struct {
 // traversal errors. It lets the caller decide how to report and handle the
 // failure instead of terminating the process from this package.
 func (w *FileWalker) Traverse() error {
+	return w.TraverseFiltered(nil)
+}
+
+// TraverseFiltered skips excluded paths relative to the input root. An excluded
+// directory is pruned before any of its children are visited.
+func (w *FileWalker) TraverseFiltered(exclude func(string) bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -59,14 +65,21 @@ func (w *FileWalker) Traverse() error {
 		default:
 		}
 
-		if !dirEntry.IsDir() {
-			// the rest of the logic expects the path to be relative to the input dir root, if it fails we assume it is already relative
-			relPath, err := filepath.Rel(w.inputPath, path)
-			if err != nil {
-				queue <- workerInput(path)
-			} else {
-				queue <- workerInput(relPath)
+		if dirEntry.IsDir() && exclude == nil {
+			return nil
+		}
+		relPath, err := filepath.Rel(w.inputPath, path)
+		if err != nil {
+			return err
+		}
+		if exclude != nil && exclude(relPath) {
+			if dirEntry.IsDir() {
+				return fs.SkipDir
 			}
+			return nil
+		}
+		if !dirEntry.IsDir() {
+			queue <- workerInput(relPath)
 		}
 
 		return nil
