@@ -259,6 +259,8 @@ config:
 ```
 
 This configuration will simply replace the strings on the left-hand side with the values on the right-hand side.
+A keyword must not be empty. A configuration with an empty keyword is rejected before any file is cleaned.
+
 The `target` variable here is supported as well, so you can also target specific files and obfuscate their name, for example:
 
 ```

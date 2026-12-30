@@ -646,3 +646,41 @@ func TestWrapErrorPreservesOriginal(t *testing.T) {
 	assert.Contains(t, wrapped.Error(), "config-read:")
 	assert.Contains(t, wrapped.Error(), ".xml")
 }
+
+func TestReadConfigFromPathEmptyKeyword(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config      string
+		expectedErr string
+	}{
+		"only an empty keyword": {
+			config: `{"config": {"obfuscate": [
+				{"type": "Keywords", "replacement": {"": "replacement"}}
+			]}}`,
+			expectedErr: "config-read: obfuscate entry 1 (type Keywords): replacement contains an empty keyword",
+		},
+		"empty keyword next to a valid one in a later entry": {
+			config: `{"config": {"obfuscate": [
+				{"type": "MAC"},
+				{"type": "Keywords", "replacement": {"hello": "bye", "": "replacement"}}
+			]}}`,
+			expectedErr: "config-read: obfuscate entry 2 (type Keywords): replacement contains an empty keyword",
+		},
+		"empty replacement value": {
+			config: `{"config": {"obfuscate": [
+				{"type": "Keywords", "replacement": {"hello": ""}}
+			]}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			require.NoError(t, os.WriteFile(path, []byte(tc.config), 0644))
+
+			_, err := ReadConfigFromPath(path)
+			if tc.expectedErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tc.expectedErr)
+		})
+	}
+}

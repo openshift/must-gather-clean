@@ -57,6 +57,12 @@ func ReadConfigFromPath(path string) (*SchemaJson, error) {
 		return nil, wrapError(fmt.Errorf("config is empty, at least one obfuscate or omit entry is required"))
 	}
 
+	for i, o := range schema.Config.Obfuscate {
+		if _, ok := o.Replacement[""]; ok && o.Type == ObfuscateTypeKeywords {
+			return nil, wrapError(fmt.Errorf("obfuscate entry %d (type %s): replacement contains an empty keyword", i+1, o.Type))
+		}
+	}
+
 	return schema, nil
 }
 
